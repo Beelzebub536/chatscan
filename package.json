@@ -1,0 +1,23 @@
+{
+  "name": "chatscan",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "vendor": "mkdir -p vendor && cp node_modules/fflate/umd/index.js vendor/fflate.js && cp node_modules/diff/dist/diff.js vendor/diff.js && cp node_modules/turndown/dist/turndown.js vendor/turndown.js && cp node_modules/turndown-plugin-gfm/dist/turndown-plugin-gfm.js vendor/turndown-plugin-gfm.js",
+    "postinstall": "npm run vendor",
+    "test": "node --test",
+    "lint": "web-ext lint --ignore-files node_modules test docs package.json package-lock.json README.md .github .gitignore web-ext-artifacts",
+    "build": "web-ext build --overwrite-dest --filename chatscan-{version}.xpi --ignore-files node_modules test docs package.json package-lock.json README.md .github .gitignore web-ext-artifacts",
+    "sign": "web-ext sign --channel unlisted --approval-timeout 900000 --ignore-files node_modules test docs package.json package-lock.json README.md .github .gitignore web-ext-artifacts"
+  },
+  "devDependencies": {
+    "diff": "^9.0.0",
+    "fflate": "^0.8.4",
+    "jsdom": "^31.0.1",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2",
+    "web-ext": "^10.9.0"
+  },
+  "license": "MIT",
+  "repository": "github:Beelzebub536/chatscan"
+}

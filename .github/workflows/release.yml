@@ -1,0 +1,41 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Tag matches manifest version
+        run: test "${GITHUB_REF_NAME#v}" = "$(node -p "require('./manifest.json').version")"
+      - run: npm test
+      - run: npm run lint -- --warnings-as-errors
+      - run: npm run build
+      # Firefox release builds only install signed add-ons. Signing needs AMO API keys as repo secrets.
+      - name: Sign with AMO (unlisted)
+        if: env.AMO_JWT_ISSUER != ''
+        run: |
+          npm run sign -- --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --artifacts-dir signed
+          mv signed/*.xpi "web-ext-artifacts/chatscan-${GITHUB_REF_NAME#v}.xpi"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          note="Download **chatscan-${GITHUB_REF_NAME#v}.xpi** and drag it onto a Firefox window."
+          if [ -z "$AMO_JWT_ISSUER" ]; then
+            note="$note This build is **unsigned**: it installs only in Firefox Developer Edition, Nightly or ESR with \`xpinstall.signatures.required\` set to \`false\` in about:config. On regular Firefox use about:debugging → Load Temporary Add-on."
+          fi
+          gh release create "$GITHUB_REF_NAME" web-ext-artifacts/*.xpi --title "ChatScan $GITHUB_REF_NAME" --notes "$note"

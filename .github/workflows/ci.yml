@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Vendored libraries match package-lock
+        run: git diff --exit-code vendor/
+      - name: Syntax check
+        run: for f in *.js test/*.js; do node --check "$f"; done
+      - name: Manifest and package versions match
+        run: test "$(node -p "require('./manifest.json').version")" = "$(node -p "require('./package.json').version")"
+      - run: npm test
+      - run: npm run lint -- --warnings-as-errors
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: matrix.node == 24
+        with:
+          name: chatscan-unsigned-xpi
+          path: web-ext-artifacts/*.xpi
