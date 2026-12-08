@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatScan",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Export the current AI chat (all branches, pasted text, files) as an LLM-ready Markdown file or zip.",
   "browser_specific_settings": {
     "gecko": {
