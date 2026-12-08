@@ -124,13 +124,17 @@ test('deepseek: token from localStorage, fragments, branches, missing file', asy
     storage: { userToken: JSON.stringify({ value: 'DS' }) },
     routes: {
       'https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=s-1&cache_version=0': () => json({ data: { biz_data: {
-        chat_session: { title: 'DS chat', current_message_id: 3 },
+        chat_session: { title: 'DS chat', current_message_id: 5 },
         chat_messages: [
           { message_id: 1, parent_id: null, role: 'USER', fragments: [{ type: 'REQUEST', content: 'q' }], files: [{ file_name: 'a.pdf' }] },
           { message_id: 2, parent_id: 1, role: 'ASSISTANT', content: 'old', thinking_content: 'think old' },
           { message_id: 3, parent_id: 1, role: 'ASSISTANT', fragments: [{ type: 'THINK', content: 'think' }, { type: 'SEARCH', results: [{ title: 'S', url: 'https://s.example' }] }, { type: 'RESPONSE', content: 'answer' }] },
+          // Long paste only: DeepSeek turns it into a FILE fragment, message.files is null.
+          { message_id: 4, parent_id: 3, role: 'USER', files: null, fragments: [{ type: 'FILE', files: [{ file_name: '# My notes.txt', signed_path: '/file?file_id=p1&state=x', is_image: false }] }] },
+          { message_id: 5, parent_id: 4, role: 'ASSISTANT', fragments: [{ type: 'RESPONSE', content: 'nice notes' }] },
         ] } } }),
     },
+    background: { 'https://files.deepseeksvc.com/api/file?file_id=p1&state=x&ty=r': new TextEncoder().encode('LONG PASTED NOTES') },
   });
   const res = await chatscanExport();
   assert.deepStrictEqual(state.alerts, []);
@@ -139,6 +143,9 @@ test('deepseek: token from localStorage, fragments, branches, missing file', asy
   assert.match(res.name, /\.md$/);
   assert.match(md, /<file name="a.pdf" unavailable="not downloadable"\/>/);
   assert.match(md, /n="2" parent="1" role="assistant">\n<thinking>\nthink old\n<\/thinking>\n\nold/);
+  assert.match(md, /n="4" parent="3" role="user" active="true">\n<file name="# My notes.txt" version="1"\/>\n<\/message>/);
+  assert.match(md, /n="5" parent="4" role="assistant" active="true">\nnice notes/);
+  assert.match(md, /<version n="1" messages="4" latest="true">\nLONG PASTED NOTES\n/);
   assert.match(md, /n="3" parent="1" role="assistant" active="true">\n<thinking>\nthink\n<\/thinking>\n\n<sources>\n- S https:\/\/s.example\n<\/sources>\n\nanswer/);
 });
 

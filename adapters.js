@@ -160,9 +160,13 @@ var chatscanAdapters = (() => {
           : f.type === 'SEARCH' ? tag('sources', (f.results ?? []).map((r) => `- ${r.title} ${r.url}`).join('\n'))
           : f.content)).filter(Boolean).join('\n\n')
         : [tag('thinking', m.thinking_content), m.content].filter(Boolean).join('\n\n');
-      const files = (m.files ?? []).map((f) => f.signed_path
-        ? { name: f.file_name, get: () => getBlob(new URL(f.signed_path.startsWith('http') ? f.signed_path : `https://files.deepseeksvc.com/api${f.signed_path}`)) }
-        : { name: f.file_name, error: 'not downloadable' });
+      // Uploads and long pastes arrive as FILE fragments; m.files is the older shape.
+      const files = [...(m.files ?? []), ...frags.filter((f) => f.type === 'FILE').flatMap((f) => f.files ?? [])].map((f) => {
+        if (!f.signed_path) return { name: f.file_name || 'file', error: 'not downloadable' };
+        const url = new URL(f.signed_path.startsWith('http') ? f.signed_path : `https://files.deepseeksvc.com/api${f.signed_path}`);
+        if (!url.searchParams.has('ty')) url.searchParams.set('ty', 'r'); // r = raw bytes
+        return { name: f.file_name || 'pasted.txt', get: () => getBlob(url) };
+      });
       return { id: m.message_id, parent: m.parent_id, role: m.role?.toLowerCase() ?? 'assistant', text, active: active.has(m.message_id), files };
     });
     return { site: 'deepseek', title: data.chat_session.title, url: location.href, nodes };
