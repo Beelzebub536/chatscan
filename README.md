@@ -1,12 +1,23 @@
-# ChatScan
+<p align="center"><img src="docs/media/banner.png" alt="ChatScan: export any AI chat into one file another AI can read" width="100%"></p>
 
-[![CI](https://github.com/Beelzebub536/chatscan/actions/workflows/ci.yml/badge.svg)](https://github.com/Beelzebub536/chatscan/actions/workflows/ci.yml)
+<p align="center">
+<a href="https://github.com/Beelzebub536/chatscan/actions/workflows/ci.yml"><img src="https://github.com/Beelzebub536/chatscan/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/Beelzebub536/chatscan/releases/latest"><img src="https://img.shields.io/github/v/release/Beelzebub536/chatscan" alt="Latest release"></a>
+<img src="https://img.shields.io/badge/Firefox-142%2B-FF7139?logo=firefoxbrowser&logoColor=white" alt="Firefox 142+">
+<a href="LICENSE"><img src="https://img.shields.io/github/license/Beelzebub536/chatscan" alt="MIT license"></a>
+</p>
 
-A Firefox extension that exports the AI chat in your current tab into one file you can hand to another AI session, so it picks up with the full context.
+**Hit a chat's length limit? Want a second opinion from another model?** ChatScan turns the AI conversation in your current tab into one file. Give that file to any AI and it continues with the full context: every message, every edited or regenerated branch, everything you pasted, and every file.
+
+<p align="center"><img src="docs/media/how.png" alt="1. Open a chat. 2. Click ChatScan. 3. Hand the file to any AI." width="100%"></p>
 
 One click gives you:
 - **`chat.md`**: every message, wrapped in simple XML tags that LLMs parse reliably.
 - **`chat.zip`**: the same `.md` plus a `files/` folder, produced when the chat contains images or other binary files.
+
+<p align="center"><img src="docs/media/demo.gif" alt="Scrolling through a real export: pasted traceback, a regenerated answer, and app.py stored as the latest version plus a small diff" width="85%"></p>
+
+<p align="center"><sub>A real export from <a href="examples/">examples/</a>: a pasted error, a regenerated answer, an uploaded screenshot, and a file edited twice. The file is stored once, with the old version as a diff.</sub></p>
 
 ## Supported sites
 
@@ -38,6 +49,20 @@ Firefox 142 or newer is required.
 3. Choose where to save. Attach the `.md` (or `.zip`) to a new chat with any AI.
 
 If something goes wrong you get a single alert saying what.
+
+### What to type in the new chat
+
+Attach the file, then for example:
+
+> This is our previous conversation, exported with ChatScan. Read it, then continue from the last message. Use the latest version of each file.
+
+> Here's a chat I had with another AI. Check its final answer and the latest `app.py` for mistakes.
+
+> Summarize the decisions in this conversation and list the open questions.
+
+### Try it without a chat
+
+[`examples/example-chat.zip`](examples/example-chat.zip) is a real export (also readable as [`example-chat.md`](examples/example-chat.md)). Drop it into any AI and ask *"what was the bug and how was it fixed?"* to see how well it reads the format.
 
 ## Output format
 
@@ -82,6 +107,8 @@ Code map: `core.js` (tree order, file versioning, Markdown, zip) · `adapters.js
 These sites change their internal APIs and page structure without notice. When an export breaks, the fix is usually one selector or field name in `adapters.js`. Please open an issue with the site and the alert text.
 
 ### Releasing
+
+To list it on addons.mozilla.org, follow [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 Bump `version` in `manifest.json` and `package.json`, then push a `vX.Y.Z` tag. The Release workflow tests, builds and attaches the `.xpi`. To ship a **signed** `.xpi` that installs on regular Firefox, add `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` (from [addons.mozilla.org API keys](https://addons.mozilla.org/developers/addon/api/key/)) as repository secrets.
 
