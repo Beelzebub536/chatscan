@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatScan",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Export the current AI chat (all branches, pasted text, files) as an LLM-ready Markdown file or zip.",
   "browser_specific_settings": {
     "gecko": {
@@ -10,10 +10,9 @@
       "data_collection_permissions": { "required": ["none"] }
     }
   },
-  "permissions": ["activeTab", "scripting", "downloads"],
+  "permissions": ["activeTab", "scripting", "downloads", "storage"],
   "host_permissions": [
     "https://chatgpt.com/*",
-    "https://chat.openai.com/*",
     "https://*.oaiusercontent.com/*",
     "https://claude.ai/*",
     "https://chat.deepseek.com/*",
@@ -23,6 +22,6 @@
     "https://*.googleusercontent.com/*"
   ],
   "background": { "scripts": ["background.js"] },
-  "action": { "default_title": "Export this chat", "default_icon": "icon.svg" },
+  "action": { "default_title": "Export this chat", "default_icon": "icon.svg", "default_popup": "popup.html" },
   "icons": { "48": "icon.svg", "96": "icon.svg" }
 }

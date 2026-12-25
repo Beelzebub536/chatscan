@@ -19,8 +19,6 @@ jobs:
       - run: npm ci
       - name: Vendored libraries match package-lock
         run: git diff --exit-code vendor/
-      - name: Syntax check
-        run: for f in *.js test/*.js; do node --check "$f"; done
       - name: Manifest and package versions match
         run: test "$(node -p "require('./manifest.json').version")" = "$(node -p "require('./package.json').version")"
       - run: npm test

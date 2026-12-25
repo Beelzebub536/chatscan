@@ -1,27 +1,21 @@
-const FILES = ['vendor/fflate.js', 'vendor/diff.js', 'vendor/turndown.js', 'vendor/turndown-plugin-gfm.js', 'core.js', 'adapters.js'];
-
-browser.action.onClicked.addListener(async (tab) => {
-  const target = { tabId: tab.id };
-  await browser.action.setBadgeText({ tabId: tab.id, text: '…' });
+// Woken by the content script (adapters.js); keeps no state, so Firefox may unload it in between.
+async function save(blob, filename) {
+  const url = URL.createObjectURL(blob);
   try {
-    const [{ result: loaded }] = await browser.scripting.executeScript({ target, func: () => typeof chatscanExport === 'function' });
-    if (!loaded) await browser.scripting.executeScript({ target, files: FILES });
-    const [{ result }] = await browser.scripting.executeScript({ target, func: () => chatscanExport() });
-    if (!result) return; // the page already showed the error
-    const url = URL.createObjectURL(result.blob);
-    await browser.downloads.download({ url, filename: result.name, saveAs: true }).finally(() => setTimeout(() => URL.revokeObjectURL(url), 60_000));
+    await browser.downloads.download({ url, filename, saveAs: true });
   } catch (e) {
-    if (!/download canceled/i.test(e.message)) console.error('ChatScan:', e);
+    if (!/cancel/i.test(e.message)) throw e;
   } finally {
-    await browser.action.setBadgeText({ tabId: tab.id, text: '' });
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
-});
+}
 
-// File CDNs that refuse CORS from the page: fetch with the extension's host permissions instead.
-browser.runtime.onMessage.addListener((msg) => {
-  if (!msg?.fetch) return;
-  return fetch(msg.fetch, { credentials: 'include' }).then((r) => {
+browser.runtime.onMessage.addListener(async (msg, sender) => {
+  if (msg.fetch) { // file servers that refuse CORS from the page: use the extension's host permissions
+    const r = await fetch(msg.fetch, { credentials: 'include' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.arrayBuffer();
-  });
+    return r.blob();
+  }
+  await browser.action.setBadgeText({ tabId: sender.tab.id, text: '' });
+  if (msg.save) await save(msg.save, msg.name);
 });

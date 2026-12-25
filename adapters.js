@@ -8,12 +8,12 @@ var chatscanAdapters = (() => {
   }
 
   // Content-script fetch can hit CORS on file CDNs; the background page has host permissions and can't.
-  async function getBlob(url, headers) {
+  async function getBlob(url) {
     try {
-      const r = await fetch(url, { credentials: 'include', headers });
-      if (r.ok) return r.blob();
+      const r = await fetch(url, { credentials: 'include' });
+      if (r.ok) return await r.blob();
     } catch {}
-    return new Blob([await browser.runtime.sendMessage({ fetch: String(url) })]);
+    return browser.runtime.sendMessage({ fetch: String(url) });
   }
 
   const activePath = (byId, leaf, parentOf) => {
@@ -21,8 +21,7 @@ var chatscanAdapters = (() => {
     for (let id = leaf; id != null && byId.has(id) && !s.has(id); id = parentOf(byId.get(id))) s.add(id);
     return s;
   };
-  const tag = (name, body) => (body?.trim() ? `<${name}>\n${body.trim()}\n</${name}>` : '');
-  const fence = (code, lang = '') => '```' + lang + '\n' + code + '\n```';
+  const thinking = (text) => ({ kind: 'thinking', text });
 
   // ---------- ChatGPT: backend-api conversation tree ----------
   async function chatgpt() {
@@ -33,8 +32,11 @@ var chatscanAdapters = (() => {
     const conv = await getJSON(`/backend-api/conversation/${id}`, auth);
     const nodesById = new Map(Object.entries(conv.mapping));
     const active = activePath(nodesById, conv.current_node, (n) => n.parent);
-    const download = (fileId) => async () =>
-      getBlob((await getJSON(`/backend-api/files/download/${fileId}`, auth)).download_url);
+    const download = (fileId) => async () => {
+      const { download_url: url } = await getJSON(`/backend-api/files/download/${fileId}`, auth);
+      if (!url) throw new Error('no longer available on ChatGPT');
+      return getBlob(url);
+    };
 
     // shortcut: canvas updates target the most recently created canvas in time order, not per branch.
     let canvasName = 'canvas';
@@ -42,7 +44,7 @@ var chatscanAdapters = (() => {
     const nodes = [];
     for (const n of ordered) {
       const m = n.message;
-      const node = { id: n.id, parent: n.parent, role: m?.author?.role ?? 'system', text: '', active: active.has(n.id), files: [] };
+      const node = { id: n.id, parent: n.parent, role: m?.author?.role ?? 'system', time: m?.create_time, text: '', active: active.has(n.id), files: [] };
       nodes.push(node);
       if (!m || m.metadata?.is_visually_hidden_from_conversation) continue;
       const c = m.content ?? {};
@@ -55,12 +57,14 @@ var chatscanAdapters = (() => {
       }
       for (const a of m.metadata?.attachments ?? []) fileIds.add(a.id);
       const names = new Map((m.metadata?.attachments ?? []).map((a) => [a.id, a.name]));
-      for (const f of fileIds) node.files.push({ name: names.get(f) || f, get: download(f) });
+      for (const f of fileIds) node.files.push({ name: names.get(f) || f, get: download(f), paste: /^pasted /i.test(names.get(f)) });
 
-      let text = '';
+      let text = c.text ?? c.result ?? parts.join('\n');
+      let call;
       if (m.recipient?.startsWith('canmore.')) {
+        call = { kind: 'call', id: n.id, name: m.recipient };
         try {
-          const j = JSON.parse(c.text ?? parts.join(''));
+          const j = JSON.parse(text);
           if (j.name) canvasName = j.name;
           if (m.recipient === 'canmore.create_textdoc') node.files.push({ name: canvasName, text: j.content });
           else if (m.recipient === 'canmore.update_textdoc') {
@@ -68,23 +72,23 @@ var chatscanAdapters = (() => {
               new RegExp(u.pattern, u.multiple ? 'gs' : 's'),
               (...g) => u.replacement.replace(/\\(\d+)/g, (_, i) => g[+i] ?? '')), t) });
           }
-          text = `<tool_call name="${m.recipient}"/>`;
-        } catch { text = fence(c.text ?? parts.join(''), 'json'); }
-      } else if (c.content_type === 'thoughts') text = tag('thinking', (c.thoughts ?? []).map((t) => `${t.summary}\n${t.content}`).join('\n\n'));
-      else if (c.content_type === 'code') text = `<tool_call name="${m.recipient ?? 'code'}">\n${fence(c.text, c.language === 'unknown' ? '' : c.language)}\n</tool_call>`;
-      else if (c.content_type === 'execution_output') text = tag('tool_result', fence(c.text));
-      else if (c.content_type === 'user_editable_context') text = tag('custom_instructions', [c.user_profile, c.user_instructions].filter(Boolean).join('\n\n'));
-      else if (c.content_type === 'reasoning_recap') text = '';
-      else text = c.text ?? c.result ?? parts.join('\n');
+        } catch { call.body = text; }
+      } else if (c.content_type === 'code') {
+        call = { kind: 'call', id: n.id, name: m.recipient ?? 'code', body: text, lang: c.language === 'unknown' ? '' : c.language };
+      } else if (c.content_type === 'thoughts') {
+        call = thinking((c.thoughts ?? []).map((t) => `${t.summary}\n${t.content}`).join('\n\n'));
+      } else if (c.content_type === 'user_editable_context') {
+        text = ['<custom_instructions>', c.user_profile, c.user_instructions, '</custom_instructions>'].filter(Boolean).join('\n');
+      } else if (c.content_type === 'reasoning_recap') text = '';
+      if (call) { node.text = [call]; continue; }
 
       // Inline citation markers are private-use characters; keep the sources as a list instead.
-      text = (text || '').replace(/[^]*/g, '').replace(/【[^】]*】/g, '');
+      text = (text || '').replace(/\ue200[^\ue201]*\ue201/g, '').replace(/【[^】]*】/g, '');
       const urls = new Set((m.metadata?.content_references ?? []).flatMap((r) => (r.items ?? []).map((i) => i.url)).filter(Boolean));
       if (urls.size) text += `\n\nSources:\n${[...urls].map((u) => `- ${u}`).join('\n')}`;
-      if (m.author?.role === 'tool' && text.trim() && !text.startsWith('<')) text = tag('tool_result', text);
-      node.text = text;
+      node.text = m.author?.role === 'tool' ? [{ kind: 'result', id: n.parent, body: text }] : text;
     }
-    return { site: 'chatgpt', title: conv.title, url: location.href, nodes };
+    return { site: 'chatgpt', model: conv.default_model_slug, title: conv.title, url: location.href, nodes };
   }
 
   // ---------- Claude: chat_conversations tree ----------
@@ -102,47 +106,52 @@ var chatscanAdapters = (() => {
       const out = [];
       for (const b of m.content?.length ? m.content : [{ type: 'text', text: m.text }]) {
         if (b.type === 'text') out.push(b.text);
-        else if (b.type === 'thinking') out.push(tag('thinking', b.thinking));
+        else if (b.type === 'thinking') out.push(thinking(b.thinking || (b.summaries ?? []).map((x) => x.summary).join('\n')));
         else if (b.type === 'tool_use') {
           const i = b.input ?? {};
+          const call = { kind: 'call', id: b.id, name: b.name };
+          out.push(call);
           if (b.name === 'artifacts') {
-            const name = artifactNames.get(i.id) ?? `${i.title || i.id}${extFor(i.language, i.type)}`;
-            artifactNames.set(i.id, name);
-            files.push(i.command === 'update'
-              ? { name, patch: (t) => t.replace(i.old_str, () => i.new_str) }
-              : { name, text: i.content });
-            out.push(`<tool_call name="artifacts" command="${i.command}" file="${name}"/>`);
-          } else if (b.name === 'create_file' && i.path) {
-            files.push({ name: i.path, text: i.file_text });
-            out.push(`<tool_call name="create_file" file="${i.path}"/>`);
-          } else if (b.name === 'str_replace' && i.path) {
-            files.push({ name: i.path, patch: (t) => t.replace(i.old_str, () => i.new_str ?? '') });
-            out.push(`<tool_call name="str_replace" file="${i.path}"/>`);
-          } else out.push(`<tool_call name="${b.name}">\n${JSON.stringify(i)}\n</tool_call>`);
+            call.file = artifactNames.get(i.id) ?? `${i.title || i.id}${extFor(i.language, i.type)}`;
+            artifactNames.set(i.id, call.file);
+            files.push(i.command === 'update' ? { name: call.file, patch: edit(i.old_str, i.new_str) } : { name: call.file, text: i.content });
+          } else if (/^(create_file|Write|str_replace|Edit)$/.test(b.name) && (i.path ?? i.file_path)) {
+            // Two generations of Claude's sandbox tools: same meaning, different field names.
+            call.file = i.path ?? i.file_path;
+            const old = i.old_str ?? i.old_string;
+            files.push(old == null
+              ? { name: call.file, text: i.file_text ?? i.content ?? '' }
+              : { name: call.file, patch: edit(old, i.new_str ?? i.new_string, i.replace_all) });
+          } else call.body = JSON.stringify(i);
         } else if (b.type === 'tool_result') {
-          const body = (Array.isArray(b.content) ? b.content : [])
-            .map((x) => x.text ?? (x.url ? `- ${x.title ?? ''} ${x.url}` : '')).filter(Boolean).join('\n');
-          out.push(tag('tool_result', body));
+          const items = [b.content].flat().filter(Boolean).map((x) => (typeof x === 'string' ? { text: x } : x));
+          const seen = (x) => x.text ?? (x.url ? `- ${x.title ?? ''} ${x.url}` : null);
+          out.push({ kind: 'result', id: b.tool_use_id, error: b.is_error, body: items.map(seen).filter(Boolean).join('\n'),
+            omitted: [...new Set(items.filter((x) => seen(x) == null).map((x) => x.type))].join(', ') });
         }
       }
       for (const a of m.attachments ?? []) {
         if (a.extracted_content == null) continue;
         files.push(/^(paste|pasted)/i.test(a.file_name || 'paste') ? { text: a.extracted_content } : { name: a.file_name, text: a.extracted_content });
       }
-      for (const f of m.files_v2 ?? m.files ?? []) {
-        // Files Claude created carry only an id, no url.
-        const url = f.document_asset?.url ?? f.preview_asset?.url ?? f.preview_url
-          ?? (f.file_uuid && `/api/organizations/${org}/files/${f.file_uuid}/contents`);
-        files.push(url ? { name: f.file_name, get: () => getBlob(new URL(url, location.origin)) } : { name: f.file_name, error: 'no download url' });
+      for (const f of m.files_v2?.length ? m.files_v2 : m.files ?? []) {
+        // The original first; the others are a converted document or a smaller picture.
+        const urls = [f.file_uuid && `/api/organizations/${org}/files/${f.file_uuid}/contents`, f.document_asset?.url, f.preview_asset?.url, f.preview_url].filter(Boolean);
+        files.push({ name: f.file_name, get: () => urls.reduce((p, u) => p.catch(() => getBlob(new URL(u, location.origin))), Promise.reject(new Error('no download url'))) });
       }
-      return { id: m.uuid, parent: m.parent_message_uuid, role: m.sender === 'human' ? 'user' : 'assistant', text: out.filter(Boolean).join('\n\n'), active: active.has(m.uuid), files };
+      return { id: m.uuid, parent: m.parent_message_uuid, role: m.sender === 'human' ? 'user' : 'assistant', time: m.created_at, text: out, active: active.has(m.uuid), files };
     });
-    return { site: 'claude', title: conv.name, url: location.href, nodes };
+    return { site: 'claude', model: conv.model, title: conv.name, url: location.href, nodes };
   }
 
+  const edit = (from, to = '', all) => (text) => {
+    if (!text.includes(from)) throw new Error('an edit did not match, so the file was also changed outside the chat');
+    return text[all ? 'replaceAll' : 'replace'](from, () => to);
+  };
+
   function extFor(language, type) {
-    const map = { python: '.py', javascript: '.js', typescript: '.ts', html: '.html', css: '.css', json: '.json', bash: '.sh', shell: '.sh', java: '.java', c: '.c', cpp: '.cpp', go: '.go', rust: '.rs', sql: '.sql' };
-    if (language) return map[language.toLowerCase()] ?? `.${language.toLowerCase()}`;
+    const short = { python: 'py', javascript: 'js', typescript: 'ts', bash: 'sh', shell: 'sh', rust: 'rs' };
+    if (language) return `.${short[language.toLowerCase()] ?? language.toLowerCase()}`;
     return { 'text/markdown': '.md', 'text/html': '.html', 'image/svg+xml': '.svg', 'application/vnd.ant.react': '.jsx', 'application/vnd.ant.mermaid': '.mmd' }[type] ?? '.txt';
   }
 
@@ -158,18 +167,19 @@ var chatscanAdapters = (() => {
     const nodes = data.chat_messages.map((m) => {
       const frags = m.fragments ?? [];
       const text = frags.length
-        ? frags.map((f) => (f.type === 'THINK' ? tag('thinking', f.content)
-          : f.type === 'SEARCH' ? tag('sources', (f.results ?? []).map((r) => `- ${r.title} ${r.url}`).join('\n'))
-          : f.content)).filter(Boolean).join('\n\n')
-        : [tag('thinking', m.thinking_content), m.content].filter(Boolean).join('\n\n');
+        ? frags.map((f) => (f.type === 'THINK' ? thinking(f.content)
+          : f.type === 'SEARCH' ? `Sources:\n${(f.results ?? []).map((r) => `- ${r.title} ${r.url}`).join('\n')}`
+          : f.content))
+        : [thinking(m.thinking_content), m.content];
       // Uploads and long pastes arrive as FILE fragments; m.files is the older shape.
       const files = [...(m.files ?? []), ...frags.filter((f) => f.type === 'FILE').flatMap((f) => f.files ?? [])].map((f) => {
         if (!f.signed_path) return { name: f.file_name || 'file', error: 'not downloadable' };
         const url = new URL(f.signed_path.startsWith('http') ? f.signed_path : `https://files.deepseeksvc.com/api${f.signed_path}`);
         if (!url.searchParams.has('ty')) url.searchParams.set('ty', 'r'); // r = raw bytes
-        return { name: f.file_name || 'pasted.txt', get: () => getBlob(url) };
+        const name = f.file_name || 'pasted.txt';
+        return { name, get: () => getBlob(url), paste: /\.txt$/i.test(name) }; // a long paste is stored as "<first line>.txt"
       });
-      return { id: m.message_id, parent: m.parent_id, role: m.role?.toLowerCase() ?? 'assistant', text, active: active.has(m.message_id), files };
+      return { id: m.message_id, parent: m.parent_id, role: m.role?.toLowerCase() ?? 'assistant', time: m.inserted_at, text, active: active.has(m.message_id), files };
     });
     return { site: 'deepseek', title: data.chat_session.title, url: location.href, nodes };
   }
@@ -181,6 +191,10 @@ var chatscanAdapters = (() => {
       td = new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' });
       td.use(turndownPluginGfm.gfm);
       td.remove(['script', 'style', 'button', 'svg', 'noscript', 'mat-icon']);
+      td.addRule('ariaHeading', {
+        filter: (n) => n.nodeName === 'DIV' && n.getAttribute('role') === 'heading',
+        replacement: (text, n) => `\n\n${'#'.repeat(n.getAttribute('aria-level') ?? 2)} ${text}\n\n`,
+      });
       td.addRule('math', {
         filter: (n) => n.nodeType === 1 && (n.hasAttribute('data-math') || n.classList.contains('katex')),
         replacement: (_, n) => {
@@ -191,7 +205,7 @@ var chatscanAdapters = (() => {
     }
     return td.turndown(el.innerHTML ?? '');
   }
-  const imgFiles = (root, sel) => [...new Set([...root.querySelectorAll(sel)].map((i) => i.src).filter((s) => /^(https?|blob|data):/.test(s)))]
+  const imgFiles = (root, sel) => [...new Set([...root.querySelectorAll(sel)].filter((i) => !i.closest('[data-math]')).map((i) => i.src).filter((s) => /^(https?|blob|data):/.test(s)))]
     .map((src, i) => ({ name: (src.startsWith('http') && new URL(src).pathname.split('/').pop().replace(/[^\w.\-]/g, '_').slice(-60)) || `image-${i + 1}`, get: () => getBlob(src) }));
   const txt = (el) => (el?.innerText ?? el?.textContent ?? '').trim(); // innerText keeps line breaks; absent in jsdom
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -229,11 +243,13 @@ var chatscanAdapters = (() => {
       if (r) {
         const thoughts = r.querySelector('model-thoughts');
         const content = r.querySelector('message-content');
-        const text = [tag('thinking', txt(thoughts)), content ? toMd(content) : ''].filter(Boolean).join('\n\n');
+        const clean = content?.cloneNode(true);
+        clean?.querySelectorAll('.code-block-decoration').forEach((e) => e.remove()); // repeats the language name
+        const text = [thinking(txt(thoughts)), clean ? toMd(clean) : ''];
         nodes.push({ id: `a${i}`, parent: nodes.at(-1)?.id ?? null, role: 'assistant', text, active: true, files: imgFiles(r, 'generated-image img, single-image img, message-content img') });
       }
     });
-    return { site: 'gemini', title: document.title.replace(/\s*[-|]\s*Gemini.*$/, ''), url: location.href, nodes };
+    return { site: 'gemini', title: document.title.replace(/^\u200e|\s*[-|]\s*(Google )?Gemini.*$/g, ''), url: location.href, nodes };
   }
 
   // ---------- Google AI Mode: DOM ----------
@@ -247,14 +263,14 @@ var chatscanAdapters = (() => {
     const first = new URLSearchParams(location.search).get('q') ?? '';
     if (queries.length < turns.length) queries.unshift(first);
     const nodes = [];
-    (turns.length ? turns : [document]).forEach((t, i) => {
-      const q = queries[i] ?? (i === 0 ? first : '');
-      if (q) nodes.push({ id: `u${i}`, parent: nodes.at(-1)?.id ?? null, role: 'user', text: q, active: true });
+    turns.forEach((t, i) => {
+      const q = queries[i];
       const main = t.querySelector('[data-container-id="main-col"]');
       if (!main) return;
+      if (q) nodes.push({ id: `u${i}`, parent: nodes.at(-1)?.id ?? null, role: 'user', text: q, active: true });
       const sources = [...new Set([...t.querySelectorAll('[data-container-id="rhs-col"] a[href^="http"]')].map((a) => a.href))];
       const clean = main.cloneNode(true);
-      clean.querySelectorAll('.iMqumd, .NMq1me').forEach((e) => e.remove()); // screen-reader markers, citation chips
+      clean.querySelectorAll('.iMqumd, .NMq1me, [data-xid="Gd7Hsc"]').forEach((e) => e.remove()); // screen-reader markers, citation chips, feedback footer
       const text = toMd(clean) + (sources.length ? `\n\nSources:\n${sources.map((u) => `- ${u}`).join('\n')}` : '');
       nodes.push({ id: `a${i}`, parent: nodes.at(-1)?.id ?? null, role: 'assistant', text, active: true });
     });
@@ -262,7 +278,7 @@ var chatscanAdapters = (() => {
   }
 
   return [
-    { match: /(^|\.)chatgpt\.com$|^chat\.openai\.com$/, load: chatgpt },
+    { match: /^chatgpt\.com$/, load: chatgpt },
     { match: /^claude\.ai$/, load: claude },
     { match: /^chat\.deepseek\.com$/, load: deepseek },
     { match: /^gemini\.google\.com$/, load: gemini },
@@ -270,16 +286,16 @@ var chatscanAdapters = (() => {
   ];
 })();
 
-async function chatscanExport() {
+// Hands the finished file to the background page, so nothing depends on the popup staying open.
+async function chatscanExport(include) {
   try {
-    const a = chatscanAdapters.find((x) => x.match.test(location.hostname));
-    if (!a) throw new Error('This site is not supported.');
-    const chat = await a.load();
-    if (!chat.nodes.some((n) => n.text?.trim() || n.files?.length)) throw new Error('No messages found on this page.');
-    return await chatscanCore.bundle(chat);
+    const site = chatscanAdapters.find((x) => x.match.test(location.hostname));
+    if (!site) throw new Error('This site is not supported.');
+    const { name, blob } = await chatscanCore.bundle(await site.load(), include, browser.runtime.getManifest().version);
+    await browser.runtime.sendMessage({ save: blob, name });
   } catch (e) {
+    browser.runtime.sendMessage({ failed: true }); // clears the badge
     alert(`ChatScan: ${e.message}`);
-    return null;
   }
 }
-if (typeof module === 'object') module.exports = { adapters: chatscanAdapters, chatscanExport };
+if (typeof module === 'object') module.exports = { chatscanExport };
