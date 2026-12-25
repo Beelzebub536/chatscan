@@ -130,7 +130,9 @@ var chatscanAdapters = (() => {
         files.push(/^(paste|pasted)/i.test(a.file_name || 'paste') ? { text: a.extracted_content } : { name: a.file_name, text: a.extracted_content });
       }
       for (const f of m.files_v2 ?? m.files ?? []) {
-        const url = f.document_asset?.url ?? f.preview_asset?.url ?? f.preview_url;
+        // Files Claude created carry only an id, no url.
+        const url = f.document_asset?.url ?? f.preview_asset?.url ?? f.preview_url
+          ?? (f.file_uuid && `/api/organizations/${org}/files/${f.file_uuid}/contents`);
         files.push(url ? { name: f.file_name, get: () => getBlob(new URL(url, location.origin)) } : { name: f.file_name, error: 'no download url' });
       }
       return { id: m.uuid, parent: m.parent_message_uuid, role: m.sender === 'human' ? 'user' : 'assistant', text: out.filter(Boolean).join('\n\n'), active: active.has(m.uuid), files };

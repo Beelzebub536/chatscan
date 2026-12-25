@@ -92,7 +92,8 @@ test('claude: pasted text inline, named attachment as file, artifacts per branch
       { type: 'text', text: 'first try' }] },
     { uuid: 'm3', parent_message_uuid: 'm1', sender: 'assistant', content: [
       { type: 'tool_use', name: 'artifacts', input: { id: 'art', command: 'create', title: 'main', language: 'python', content: 'a = 1' } },
-      { type: 'text', text: 'second try' }] },
+      { type: 'text', text: 'second try' }],
+      files_v2: [{ file_name: 'deck.pptx', file_kind: 'blob', file_uuid: 'u1' }, { file_name: 'gone.zip', file_kind: 'blob', file_uuid: 'u2' }] },
     { uuid: 'm4', parent_message_uuid: 'm3', sender: 'human', content: [{ type: 'text', text: 'change a' }] },
     { uuid: 'm5', parent_message_uuid: 'm4', sender: 'assistant', content: [
       { type: 'tool_use', name: 'artifacts', input: { id: 'art', command: 'update', old_str: 'a = 1', new_str: 'a = 2' } }] },
@@ -106,6 +107,7 @@ test('claude: pasted text inline, named attachment as file, artifacts per branch
       'https://claude.ai/api/organizations/org1/chat_conversations/c-1?tree=True&rendering_mode=messages&render_all_tools=true':
         () => json({ name: 'Review', chat_messages, current_leaf_message_uuid: 'm5' }),
       'https://claude.ai/api/org1/files/f1/preview': () => new Response(PNG),
+      'https://claude.ai/api/organizations/org1/files/u1/contents': () => new Response(new Uint8Array([0x50, 0x4b, 3, 4, 0])),
     },
   });
   const { md, files } = await unzip(await chatscanExport());
@@ -116,7 +118,8 @@ test('claude: pasted text inline, named attachment as file, artifacts per branch
   assert.match(md, /<tool_result>\n- Doc https:\/\/doc.example\n<\/tool_result>/);
   assert.match(md, /<file name="main.py" unavailable="edit of a file not seen earlier in this branch"\/>/, 'update on a branch without the create');
   assert.match(md, /<file name="main.py" versions="2">\n<version n="2" messages="\d+" latest="true">\na = 2/);
-  assert.match(md, /role="assistant" active="true">\n<tool_call name="artifacts" command="create" file="main.py"\/>\n\nsecond try\n<file name="main.py" version="1"\/>/);
+  assert.match(md, /role="assistant" active="true">\n<tool_call name="artifacts" command="create" file="main.py"\/>\n\nsecond try\n<file name="main.py" version="1"\/>\n<file path="files\/deck.pptx"\/>\n<file name="gone.zip" unavailable="HTTP 403"\/>/);
+  assert.deepStrictEqual([...files['files/deck.pptx']], [0x50, 0x4b, 3, 4, 0], 'files Claude created are downloaded by id');
 });
 
 test('deepseek: token from localStorage, fragments, branches, missing file', async () => {
